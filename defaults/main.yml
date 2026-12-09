@@ -7,6 +7,8 @@ grid_osg_repo_priority: 10
 # linuxsoft.cern.ch(WLCG 저장소)만 이 HTTP 프록시로 받는다. 비우면 직접 받는다.
 # 사이트에서 CERN 쪽이 방화벽 QoS 로 느릴 때(LHCONE 아님) squid 를 넣는다. https 는 프록시를 거쳐도 TLS 가 느려 http 로 받는다.
 grid_wlcg_proxy: ""
+# wlcg 저장소 설치 여부. 기본은 grid_middleware 가 UMD 일 때만 (tasks/repos.yml 주석 참고)
+grid_install_wlcg_repo: "{{ grid_middleware | upper == 'UMD' }}"
 grid_wlcg_base: "http://linuxsoft.cern.ch/wlcg"
 grid_enable_certificates: true
 grid_ca_policies_cvmfs: false

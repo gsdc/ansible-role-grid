@@ -1,6 +1,77 @@
 ---
+# 2026-12-09: OSG 저장소가 항상 EPEL 보다 우선하도록 osg-release 설치 후 priority 를 부여한다.
+#   - EL7 : yum-plugin-priorities 가 있어야 priority 가 동작한다 (repos.yml 에서도 설치).
+#   - EL8+: dnf 가 priority 를 기본 지원한다. dnf 플러그인(dnf-plugins-core)도 먼저 설치한다.
+#   osg-release 의 osg.repo 기본값은 priority=98, EPEL 은 명시가 없으면 99 다.
+#   grid_osg_repo_priority(defaults, 기본 10)를 /etc/yum.repos.d/osg*.repo 의 모든 섹션에 넣는다.
+#   숫자가 작을수록 우선이다. wlcg-repo(wlcg 저장소, priority=1)는 OSG 보다 앞서므로 OSG 경로에서는
+#   설치하지 않는다(repos.yml, grid_install_wlcg_repo).
+- name: Install dnf plugins (EL8+, priority 는 dnf 기본 기능)
+  ansible.builtin.package:
+    name: dnf-plugins-core
+    state: present
+  when: ansible_distribution_major_version | int >= 8
+
+- name: Install yum priorities plugin (EL7)
+  ansible.builtin.package:
+    name: yum-plugin-priorities
+    state: present
+  when: ansible_distribution_major_version | int == 7
+
 - name: Install OSG repository
-  yum: 
+  yum:
     name: "https://repo.opensciencegrid.org/osg/{{ grid_osg_version }}/osg-{{ grid_osg_version }}-el{{ ansible_distribution_major_version }}-release-latest.rpm"
     state: latest
     disable_gpg_check: yes
+
+# 각 [섹션] 머리 바로 아래에 priority=N 을 두고, 섹션 안의 기존 priority 줄은 지운다.
+# 결과가 원본과 같으면 파일을 건드리지 않는다(멱등). osg-release 업데이트로 repo 파일이
+# 다시 깔려도 다음 실행에서 다시 맞춘다.
+- name: Set OSG repository priority (EPEL 보다 우선)
+  ansible.builtin.shell: |
+    set -e
+    P={{ grid_osg_repo_priority | int }}
+    for f in /etc/yum.repos.d/osg*.repo; do
+      [ -f "$f" ] || continue
+      awk -v P="$P" '
+        /^[ \t]*\[.*\][ \t]*$/ { print; print "priority=" P; insec=1; next }
+        insec && /^[ \t]*priority[ \t]*=/ { next }
+        { print }
+      ' "$f" > "$f.tmp"
+      if cmp -s "$f" "$f.tmp"; then
+        rm -f "$f.tmp"
+      elif [ "$DRY" = 1 ]; then
+        diff -u "$f" "$f.tmp" | grep -E '^[-+]priority' || true; rm -f "$f.tmp"; echo "CHANGED(check) $f"
+      else
+        cat "$f.tmp" > "$f"; rm -f "$f.tmp"; echo "CHANGED $f"
+      fi
+    done
+  args:
+    executable: /bin/bash
+  environment:
+    DRY: "{{ '1' if ansible_check_mode else '0' }}"
+  register: grid_osg_priority
+  changed_when: "'CHANGED' in grid_osg_priority.stdout"
+  # check 모드에서도 실행하되 DRY=1 이면 파일을 쓰지 않고 바뀔 내용만 보고한다
+  check_mode: false
+
+- name: OSG repository priority 변경 내역
+  ansible.builtin.debug:
+    var: grid_osg_priority.stdout_lines
+  when: grid_osg_priority is changed
+
+- name: Check EPEL priority
+  ansible.builtin.shell: |
+    awk -F= '/^\[epel\]/{s=1;next} /^\[/{s=0} s && $1 ~ /^[ \t]*priority[ \t]*$/ {gsub(/[ \t]/,"",$2); print $2}' /etc/yum.repos.d/epel.repo 2>/dev/null || true
+  register: grid_epel_priority
+  changed_when: false
+  check_mode: false
+
+- name: Warn if EPEL would win over OSG
+  ansible.builtin.debug:
+    msg: >-
+      경고: epel.repo 의 priority={{ grid_epel_priority.stdout | trim }} 가 OSG priority={{ grid_osg_repo_priority }}
+      보다 같거나 작아 EPEL 이 우선합니다. epel.repo 를 확인하십시오.
+  when:
+    - grid_epel_priority.stdout | trim | length > 0
+    - grid_epel_priority.stdout | trim | int <= grid_osg_repo_priority | int
