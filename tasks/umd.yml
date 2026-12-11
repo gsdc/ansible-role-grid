@@ -17,17 +17,14 @@
     state: present
     key: https://repository.egi.eu/sw/production/umd/UMD-5-RPM-PGP-KEY
     validate_certs: false
-  when: 
-     - ansible_distribution_major_version == "9" 
-     - ansible_distribution == "AlmaLinux"
-- name: Install UMD5 repository for Almalinux 9
+  when: ansible_distribution_major_version == "9"
+# UMD5 는 AlmaLinux 9 빌드(al9)만 배포하지만 같은 EL9 인 RHEL·Rocky 에도 그대로 쓴다.
+- name: Install UMD5 repository for EL9
   dnf: 
     name: "https://repository.egi.eu/sw/production/umd/5/al9/release/x86_64/umd-release-5.0.0-1.al9.alma.noarch.rpm"
     state: latest
     disable_gpg_check: yes
-  when: 
-     - ansible_distribution_major_version == "9" 
-     - ansible_distribution == "AlmaLinux"
+  when: ansible_distribution_major_version == "9"
 - name: Install EGI TrustAnchors for CA
   copy:
     dest: /etc/yum.repos.d/EGI-trustanchors.repo
